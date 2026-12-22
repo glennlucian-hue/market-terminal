@@ -1,48 +1,48 @@
 //@version=6
-// HVN-Zonen & Absorption v2 — eigener Indikator für TradingView.
+// HVN-Zonen & Absorption v2 - eigener Indikator fuer TradingView.
 //
 // 1. Volumenprofil pro Zeitfenster oder pro Session. Zonen mit viel Volumen (HVN) und
-//    Lücken mit wenig Volumen (LVN) werden markiert und verlängert, bis der Kurs sie berührt.
+//    Luecken mit wenig Volumen (LVN) werden markiert und verlaengert, bis der Kurs sie beruehrt.
 // 2. Absorptions-Blasen: viel Volumen, aber kaum Kursbewegung.
-// 3. Signale an HVN-Zonen: Absorption am Zonenrand oder Fehlausbruch zurück in die Zone,
+// 3. Signale an HVN-Zonen: Absorption am Zonenrand oder Fehlausbruch zurueck in die Zone,
 //    mit Stop und zwei Zielen.
-// 4. Statistik-Tabelle: Wie hätten die Signale auf dem geladenen Chart abgeschnitten,
-//    im Vergleich zu zufälligen Einstiegen mit gleichem Risiko?
+// 4. Statistik-Tabelle: Wie haetten die Signale auf dem geladenen Chart abgeschnitten,
+//    im Vergleich zu zufaelligen Einstiegen mit gleichem Risiko?
 //
 // Hinweise: TradingView liefert keine echten Bid/Ask-Ticks. Das Profil verteilt das Volumen
-// jeder Kerze gleichmässig über ihre Spanne, das Delta wird aus einer kleineren Zeiteinheit
-// oder aus der Kerze geschätzt. Die Statistik ist ein Rückblick auf genau diesen Chart
-// (In-Sample): Wer die Einstellungen so lange dreht, bis die Zahlen gut aussehen, betrügt sich selbst.
+// jeder Kerze gleichmaessig ueber ihre Spanne, das Delta wird aus einer kleineren Zeiteinheit
+// oder aus der Kerze geschaetzt. Die Statistik ist ein Rueckblick auf genau diesen Chart
+// (In-Sample): Wer die Einstellungen so lange dreht, bis die Zahlen gut aussehen, betruegt sich selbst.
 // Keine Anlageberatung.
 indicator("HVN-Zonen & Absorption v2", shorttitle = "HVN+ABS v2", overlay = true, max_boxes_count = 500, max_lines_count = 500, max_labels_count = 500)
 
-// ───────────────────────── Einstellungen ─────────────────────────
+// ------------------------- Einstellungen -------------------------
 grpP = "Profil"
-profMode  = input.string("Zeitfenster", "Profil-Basis", options = ["Zeitfenster", "Vorherige Session"], group = grpP, tooltip = "Zeitfenster: ein Profil pro Fenster (z. B. 30 Min.). Vorherige Session: ein Profil pro Handelstag, die Zonen gelten für die nächste Session.")
-tfProfil  = input.timeframe("30", "Profil-Zeitfenster", group = grpP, tooltip = "Nur bei «Zeitfenster». Faustregel: 10-Sek.-Chart → 5–10 Min., 30-Sek.-Chart → 30 Min., 1-Min.-Chart → 30–60 Min.")
-rowTicks  = input.int(0, "Zeilenhöhe in Ticks (0 = automatisch)", minval = 0, group = grpP, tooltip = "Automatisch: etwa ein Sechstel der durchschnittlichen Kerzenspanne.")
+profMode  = input.string("Zeitfenster", "Profil-Basis", options = ["Zeitfenster", "Vorherige Session"], group = grpP, tooltip = "Zeitfenster: ein Profil pro Fenster (z. B. 30 Min.). Vorherige Session: ein Profil pro Handelstag, die Zonen gelten fuer die naechste Session.")
+tfProfil  = input.timeframe("30", "Profil-Zeitfenster", group = grpP, tooltip = "Nur bei 'Zeitfenster'. Faustregel: 10-Sek.-Chart -> 5-10 Min., 30-Sek.-Chart -> 30 Min., 1-Min.-Chart -> 30-60 Min.")
+rowTicks  = input.int(0, "Zeilenhoehe in Ticks (0 = automatisch)", minval = 0, group = grpP, tooltip = "Automatisch: etwa ein Sechstel der durchschnittlichen Kerzenspanne.")
 
 grpH = "HVN / LVN"
-hvnPct     = input.float(80, "HVN min. % vom POC", minval = 1, maxval = 100, group = grpH, tooltip = "Eine Zeile zählt als HVN, wenn sie mindestens so viel % des Volumens der stärksten Zeile (POC) hat. Tiefer = mehr Zonen.")
+hvnPct     = input.float(80, "HVN min. % vom POC", minval = 1, maxval = 100, group = grpH, tooltip = "Eine Zeile zaehlt als HVN, wenn sie mindestens so viel % des Volumens der staerksten Zeile (POC) hat. Tiefer = mehr Zonen.")
 edgePct    = input.float(60, "Zonenrand % vom Zonen-Maximum", minval = 1, maxval = 100, group = grpH)
 minRows    = input.int(2, "Min. Zonenbreite (Zeilen)", minval = 1, group = grpH)
-gapRows    = input.int(1, "Lücken-Toleranz (Zeilen)", minval = 0, group = grpH)
+gapRows    = input.int(1, "Luecken-Toleranz (Zeilen)", minval = 0, group = grpH)
 useMinVolH = input.bool(false, "Min.-Volumen-Filter", group = grpH, inline = "mvh")
 minVolH    = input.float(150, "", minval = 0, group = grpH, inline = "mvh")
 showLvn    = input.bool(true, "LVN-Zonen zeigen", group = grpH)
-lvnPct     = input.float(25, "LVN max. % vom POC", minval = 1, maxval = 100, group = grpH, tooltip = "Zeilen zwischen zwei HVN-Zonen mit höchstens so viel % des POC-Volumens gelten als Lücke (LVN).")
-graceBars  = input.int(5, "Karenz-Kerzen", minval = 0, group = grpH, tooltip = "So viele Kerzen nach Entstehen zählt eine Berührung noch nicht.")
-extendZones = input.bool(true, "Zonen verlängern bis Berührung", group = grpH)
+lvnPct     = input.float(25, "LVN max. % vom POC", minval = 1, maxval = 100, group = grpH, tooltip = "Zeilen zwischen zwei HVN-Zonen mit hoechstens so viel % des POC-Volumens gelten als Luecke (LVN).")
+graceBars  = input.int(5, "Karenz-Kerzen", minval = 0, group = grpH, tooltip = "So viele Kerzen nach Entstehen zaehlt eine Beruehrung noch nicht.")
+extendZones = input.bool(true, "Zonen verlaengern bis Beruehrung", group = grpH)
 showPoc    = input.bool(true, "POC-Linie zeigen", group = grpH)
 maxZones   = input.int(60, "Max. Zonen im Chart", minval = 1, maxval = 200, group = grpH)
-touchAlert = input.bool(false, "Alarm bei HVN-Berührung", group = grpH, tooltip = "Alarm in TradingView erstellen mit Bedingung «Jeder alert()-Funktionsaufruf».")
+touchAlert = input.bool(false, "Alarm bei HVN-Beruehrung", group = grpH, tooltip = "Alarm in TradingView erstellen mit Bedingung 'Jeder alert()-Funktionsaufruf'.")
 
 grpV = "Darstellung Zonen"
 hvnFill    = input.color(color.new(#1E88E5, 80), "HVN offen", group = grpV)
 hvnBorder  = input.color(color.new(#1E88E5, 40), "HVN Rand", group = grpV)
 lvnFill    = input.color(color.new(#E91E63, 85), "LVN offen", group = grpV)
 lvnBorder  = input.color(color.new(#E91E63, 50), "LVN Rand", group = grpV)
-doneCol    = input.color(color.new(#787B86, 90), "Zone berührt", group = grpV)
+doneCol    = input.color(color.new(#787B86, 90), "Zone beruehrt", group = grpV)
 pocCol     = input.color(#FFA726, "POC", group = grpV)
 showVolLbl = input.bool(true, "Volumen in Zone anzeigen", group = grpV)
 
@@ -50,28 +50,28 @@ grpA = "Absorption"
 showAbs   = input.bool(true, "Absorptions-Blasen zeigen", group = grpA)
 absLb     = input.int(10, "Lookback", minval = 2, group = grpA)
 absSd     = input.float(1.0, "StdAbw-Faktor mit Trend", minval = 0, step = 0.1, group = grpA)
-absSdCt   = input.float(2.0, "StdAbw-Faktor gegen Trend", minval = 0, step = 0.1, group = grpA, tooltip = "Gegen den Trend nur stärkere Absorption (Umkehrungen kommen meist aus hohem Volumen).")
-maxMove   = input.float(0.35, "Max. Kerzenkörper (× ATR)", minval = 0.01, step = 0.05, group = grpA)
-wickPct   = input.float(0.4, "Min. Docht (Anteil der Kerze)", minval = 0, maxval = 1, step = 0.05, group = grpA, tooltip = "Nur ohne echtes Delta (Delta-Zeiteinheit nicht kleiner als der Chart): Absorption braucht dann einen langen Docht, also zurückgewiesene Verkäufer bzw. Käufer.")
-deltaTf   = input.timeframe("1", "Delta aus Zeiteinheit", group = grpA, tooltip = "Muss kleiner als die Chart-Zeiteinheit sein, sonst wird das Delta aus der Kerze geschätzt. Sekunden-Daten brauchen ein bezahltes TradingView-Abo.")
+absSdCt   = input.float(2.0, "StdAbw-Faktor gegen Trend", minval = 0, step = 0.1, group = grpA, tooltip = "Gegen den Trend nur staerkere Absorption (Umkehrungen kommen meist aus hohem Volumen).")
+maxMove   = input.float(0.35, "Max. Kerzenkoerper (x ATR)", minval = 0.01, step = 0.05, group = grpA)
+wickPct   = input.float(0.4, "Min. Docht (Anteil der Kerze)", minval = 0, maxval = 1, step = 0.05, group = grpA, tooltip = "Nur ohne echtes Delta (Delta-Zeiteinheit nicht kleiner als der Chart): Absorption braucht dann einen langen Docht, also zurueckgewiesene Verkaeufer bzw. Kaeufer.")
+deltaTf   = input.timeframe("1", "Delta aus Zeiteinheit", group = grpA, tooltip = "Muss kleiner als die Chart-Zeiteinheit sein, sonst wird das Delta aus der Kerze geschaetzt. Sekunden-Daten brauchen ein bezahltes TradingView-Abo.")
 trendLen  = input.int(50, "Trend-EMA", minval = 2, group = grpA)
 showEma   = input.bool(false, "Trend-EMA zeichnen", group = grpA)
 useMinVolA = input.bool(true, "Min.-Volumen-Filter", group = grpA, inline = "mva")
 minVolA   = input.float(150, "", minval = 0, group = grpA, inline = "mva")
 showAbsVol = input.bool(true, "Volumen in Blase", group = grpA)
 bullCol   = input.color(#26A69A, "Bullisch", group = grpA)
-bearCol   = input.color(#EF5350, "Bärisch", group = grpA)
+bearCol   = input.color(#EF5350, "Baerisch", group = grpA)
 
 grpS = "Signale"
 showSig   = input.bool(true, "Signale zeigen", group = grpS)
 useEdge   = input.bool(true, "Absorption am HVN-Rand", group = grpS)
-useFade   = input.bool(true, "Fehlausbruch zurück in HVN", group = grpS)
-fadePen   = input.float(0.15, "Min. Durchstich für Fehlausbruch (× ATR)", minval = 0, step = 0.05, group = grpS)
-edgeTol   = input.float(0.35, "Toleranz am Zonenrand (× ATR)", minval = 0, step = 0.05, group = grpS)
-stopBuf   = input.float(0.25, "Stop-Puffer hinter Zone (× ATR)", minval = 0, step = 0.05, group = grpS)
-t1R       = input.float(1.0, "Ziel 1 (× Risiko)", minval = 0.1, step = 0.1, group = grpS, tooltip = "Bei Ziel 1 wird die halbe Position geschlossen und der Stop auf Einstieg gezogen.")
-t2R       = input.float(2.0, "Ziel 2 (× Risiko)", minval = 0.2, step = 0.1, group = grpS)
-t2AtHvn   = input.bool(true, "Ziel 2 = nächste HVN-Zone (falls vorhanden)", group = grpS)
+useFade   = input.bool(true, "Fehlausbruch zurueck in HVN", group = grpS)
+fadePen   = input.float(0.15, "Min. Durchstich fuer Fehlausbruch (x ATR)", minval = 0, step = 0.05, group = grpS)
+edgeTol   = input.float(0.35, "Toleranz am Zonenrand (x ATR)", minval = 0, step = 0.05, group = grpS)
+stopBuf   = input.float(0.25, "Stop-Puffer hinter Zone (x ATR)", minval = 0, step = 0.05, group = grpS)
+t1R       = input.float(1.0, "Ziel 1 (x Risiko)", minval = 0.1, step = 0.1, group = grpS, tooltip = "Bei Ziel 1 wird die halbe Position geschlossen und der Stop auf Einstieg gezogen.")
+t2R       = input.float(2.0, "Ziel 2 (x Risiko)", minval = 0.2, step = 0.1, group = grpS)
+t2AtHvn   = input.bool(true, "Ziel 2 = naechste HVN-Zone (falls vorhanden)", group = grpS)
 maxHold   = input.int(60, "Max. Haltedauer (Kerzen)", minval = 1, group = grpS)
 costTicks = input.float(2, "Kosten pro Trade (Ticks)", minval = 0, step = 0.5, group = grpS, tooltip = "Kommission und Slippage, in Ticks. Wird von jedem Trade abgezogen.")
 showLines = input.bool(true, "Einstieg/Stop/Ziele zeichnen", group = grpS)
@@ -79,11 +79,11 @@ maxDraw   = input.int(20, "Gezeichnete Signale (letzte)", minval = 1, maxval = 6
 
 grpT = "Statistik"
 showStats  = input.bool(true, "Statistik-Tabelle zeigen", group = grpT)
-showRandom = input.bool(true, "Vergleich mit Zufalls-Einstiegen", group = grpT, tooltip = "Gleich viele Einstiege an zufälligen Kerzen, zufällige Richtung, gleiches Risiko und gleiche Ziele. Sind die Signale nicht klar besser, haben sie keinen Vorteil.")
+showRandom = input.bool(true, "Vergleich mit Zufalls-Einstiegen", group = grpT, tooltip = "Gleich viele Einstiege an zufaelligen Kerzen, zufaellige Richtung, gleiches Risiko und gleiche Ziele. Sind die Signale nicht klar besser, haben sie keinen Vorteil.")
 seed       = input.int(42, "Zufalls-Startwert", group = grpT)
 tblPosStr  = input.string("Oben rechts", "Position", options = ["Oben rechts", "Unten rechts", "Oben links", "Unten links"], group = grpT)
 
-// ───────────────────────── Typen & Hilfsfunktionen ─────────────────────────
+// ------------------------- Typen & Hilfsfunktionen -------------------------
 type Zone
     box   bx
     line  pl
@@ -118,7 +118,7 @@ type Stats
     float gWin = 0.0
     float gLoss = 0.0
 
-// Volumen einer Kerze gleichmässig auf die Preis-Zeilen ihrer Spanne verteilen.
+// Volumen einer Kerze gleichmaessig auf die Preis-Zeilen ihrer Spanne verteilen.
 addVol(map<int, float> m, float lo, float hi, float v, float bs) =>
     if not na(bs) and bs > 0 and not na(v) and v > 0
         int a = int(math.floor(lo / bs))
@@ -158,10 +158,10 @@ updZones(array<Zone> arr, string name, bool ext) =>
                     zn.bx.set_bgcolor(doneCol)
                     zn.bx.set_border_color(doneCol)
                 if touchAlert and name == "HVN"
-                    alert("HVN berührt " + syminfo.ticker + ": " + str.tostring(zn.bot, format.mintick) + " – " + str.tostring(zn.top, format.mintick), alert.freq_once_per_bar)
+                    alert("HVN beruehrt " + syminfo.ticker + ": " + str.tostring(zn.bot, format.mintick) + " - " + str.tostring(zn.top, format.mintick), alert.freq_once_per_bar)
     true
 
-// Nächste HVN-Zone in Trade-Richtung hinter einem Preis.
+// Naechste HVN-Zone in Trade-Richtung hinter einem Preis.
 nextZone(array<Zone> zs, int dir, float from) =>
     float best = na
     for zn in zs
@@ -171,8 +171,8 @@ nextZone(array<Zone> zs, int dir, float from) =>
             best := na(best) ? zn.top : math.max(best, zn.top)
     best
 
-// Einen offenen Trade um eine Kerze weiterführen. Konservativ: Berührt eine Kerze Stop und Ziel,
-// zählt der Stop. Halbe Position bei Ziel 1, Rest mit Stop auf Einstieg bis Ziel 2.
+// Einen offenen Trade um eine Kerze weiterfuehren. Konservativ: Beruehrt eine Kerze Stop und Ziel,
+// zaehlt der Stop. Halbe Position bei Ziel 1, Rest mit Stop auf Einstieg bis Ziel 2.
 method step(Trade t, int maxBars, float cost) =>
     if not t.done and bar_index > t.bar
         float r1 = math.abs(t.t1 - t.entry) / t.risk
@@ -225,10 +225,10 @@ method add(Stats s, Trade t) =>
     true
 
 pct(int a, int n) =>
-    n > 0 ? str.tostring(100.0 * a / n, "#") + " %" : "–"
+    n > 0 ? str.tostring(100.0 * a / n, "#") + " %" : "-"
 
-// ───────────────────────── Volumenprofil, HVN & LVN ─────────────────────────
-// Ist das gewählte Fenster nicht grösser als die Chart-Zeiteinheit, wird automatisch ein passendes gewählt.
+// ------------------------- Volumenprofil, HVN & LVN -------------------------
+// Ist das gewaehlte Fenster nicht groesser als die Chart-Zeiteinheit, wird automatisch ein passendes gewaehlt.
 int    chartSec = timeframe.in_seconds()
 string tfAuto   = chartSec < 60 ? "5" : chartSec < 300 ? "30" : chartSec < 3600 ? "240" : chartSec < 86400 ? "D" : chartSec < 604800 ? "W" : chartSec < 2592000 ? "M" : "12M"
 string tfWanted = profMode == "Vorherige Session" ? "D" : tfProfil
@@ -247,7 +247,7 @@ float autoBs = math.max(syminfo.mintick, math.round(rawBs / syminfo.mintick) * s
 
 bool newP = timeframe.change(tfEff)
 
-// Abgeschlossenes Zeitfenster auswerten (keine nachträgliche Neuberechnung).
+// Abgeschlossenes Zeitfenster auswerten (keine nachtraegliche Neuberechnung).
 if newP and not na(pStart) and prof.size() > 0
     keys = prof.keys()
     keys.sort()
@@ -307,7 +307,7 @@ if newP and not na(pStart) and prof.size() > 0
         else
             i += 1
     capZones(zones, maxZones)
-    // LVN: dünnste Stelle zwischen zwei HVN-Zonen.
+    // LVN: duennste Stelle zwischen zwei HVN-Zonen.
     if showLvn and ca.size() > 1
         float lthr = pocV * lvnPct / 100.0
         for k = 0 to ca.size() - 2
@@ -342,7 +342,7 @@ addVol(prof, low, high, volume, pBs)
 updZones(zones, "HVN", extendZones)
 updZones(lvns, "LVN", extendZones)
 
-// ───────────────────────── Absorption ─────────────────────────
+// ------------------------- Absorption -------------------------
 string ltf    = timeframe.in_seconds(deltaTf) < timeframe.in_seconds() ? deltaTf : timeframe.period
 bool   useLtf = ltf != timeframe.period
 [lOpen, lClose, lVol] = request.security_lower_tf(syminfo.tickerid, ltf, [open, close, volume])
@@ -369,8 +369,8 @@ bool  smallMove = math.abs(close - open) <= maxMove * atr14
 float pos   = rng > 0 ? (close - low) / rng : 0.5
 bool  volOk = not useMinVolA or volume >= minVolA
 
-// Bullisch: Verkäufer aggressiv (Delta negativ bzw. langer unterer Docht), Kurs fällt aber nicht → Käufer absorbieren.
-// Bärisch:  Käufer aggressiv (Delta positiv bzw. langer oberer Docht), Kurs steigt aber nicht → Verkäufer absorbieren.
+// Bullisch: Verkaeufer aggressiv (Delta negativ bzw. langer unterer Docht), Kurs faellt aber nicht -> Kaeufer absorbieren.
+// Baerisch:  Kaeufer aggressiv (Delta positiv bzw. langer oberer Docht), Kurs steigt aber nicht -> Verkaeufer absorbieren.
 float needBull = upTr ? absSd : dnTr ? absSdCt : neutral
 float needBear = dnTr ? absSd : upTr ? absSdCt : neutral
 float lowWick = math.min(open, close) - low
@@ -383,13 +383,13 @@ bool bearBase = volOk and smallMove and buyPush and pos <= 0.5 and z >= needBear
 if showAbs and barstate.isconfirmed
     string tip = "Volumen " + str.tostring(volume, format.volume) + "\nDelta " + str.tostring(delta, format.volume) + "\nz-Score " + str.tostring(z, "#.0")
     if bullBase
-        label.new(bar_index, low - 0.3 * atr14, showAbsVol ? str.tostring(volume, format.volume) : "", style = label.style_circle, color = color.new(bullCol, 35), textcolor = color.white, size = bubbleSize(z), tooltip = "Käufer absorbieren\n" + tip)
+        label.new(bar_index, low - 0.3 * atr14, showAbsVol ? str.tostring(volume, format.volume) : "", style = label.style_circle, color = color.new(bullCol, 35), textcolor = color.white, size = bubbleSize(z), tooltip = "Kaeufer absorbieren\n" + tip)
     if bearBase
-        label.new(bar_index, high + 0.3 * atr14, showAbsVol ? str.tostring(volume, format.volume) : "", style = label.style_circle, color = color.new(bearCol, 35), textcolor = color.white, size = bubbleSize(z), tooltip = "Verkäufer absorbieren\n" + tip)
+        label.new(bar_index, high + 0.3 * atr14, showAbsVol ? str.tostring(volume, format.volume) : "", style = label.style_circle, color = color.new(bearCol, 35), textcolor = color.white, size = bubbleSize(z), tooltip = "Verkaeufer absorbieren\n" + tip)
 
 plot(showEma ? ema : na, "Trend-EMA", color = color.new(#B2B5BE, 30), linewidth = 1)
 
-// ───────────────────────── Signale an HVN-Zonen ─────────────────────────
+// ------------------------- Signale an HVN-Zonen -------------------------
 int    sigDir  = 0
 string sigKind = ""
 float  sigStop = na
@@ -399,7 +399,7 @@ if showSig and zones.size() > 0 and barstate.isconfirmed and not na(atr14)
     float pen = fadePen * atr14
     for idx = zones.size() - 1 to 0
         Zone zn = zones.get(idx)
-        // Nur die erste Berührung einer frischen Zone zählt.
+        // Nur die erste Beruehrung einer frischen Zone zaehlt.
         if zn.armed and (zn.alive or zn.tb == bar_index)
             float mid = (zn.top + zn.bot) / 2
             if useEdge and bullBase and low <= zn.top + tol and low >= zn.bot - tol and close >= mid
@@ -416,12 +416,12 @@ if showSig and zones.size() > 0 and barstate.isconfirmed and not na(atr14)
                 sigStop := math.max(high, zn.top) + buf
             else if useFade and high > zn.top + pen and close < zn.top and close[1] <= zn.top and z >= 0.5
                 sigDir  := -1
-                sigKind := "Fehlausbruch über HVN"
+                sigKind := "Fehlausbruch ueber HVN"
                 sigStop := high + buf
             if sigDir != 0
                 break
 
-// ───────────────────────── Trades simulieren & Statistik ─────────────────────────
+// ------------------------- Trades simulieren & Statistik -------------------------
 var Trade cur = na
 var Trade rnd = na
 var Stats stS = Stats.new()
@@ -455,7 +455,7 @@ if sigDir != 0 and (na(cur) or cur.done)
         sumRiskAtr += risk / atr14
         sumR2 += math.abs(t2 - close) / risk
         nSig += 1
-        string txt = (sigDir == 1 ? "LONG" : "SHORT") + " · " + sigKind + "\nEinstieg " + str.tostring(close, format.mintick) + "\nStop " + str.tostring(sigStop, format.mintick) + "\nZiel 1 " + str.tostring(t1, format.mintick) + "\nZiel 2 " + str.tostring(t2, format.mintick)
+        string txt = (sigDir == 1 ? "LONG" : "SHORT") + " | " + sigKind + "\nEinstieg " + str.tostring(close, format.mintick) + "\nStop " + str.tostring(sigStop, format.mintick) + "\nZiel 1 " + str.tostring(t1, format.mintick) + "\nZiel 2 " + str.tostring(t2, format.mintick)
         sigLabels.push(label.new(bar_index, sigDir == 1 ? low - 0.8 * atr14 : high + 0.8 * atr14, sigDir == 1 ? "LONG" : "SHORT", style = sigDir == 1 ? label.style_label_up : label.style_label_down, color = sigDir == 1 ? bullCol : bearCol, textcolor = color.white, size = size.small, tooltip = txt))
         if showLines
             int x2 = bar_index + 20
@@ -469,7 +469,7 @@ if sigDir != 0 and (na(cur) or cur.done)
             sigLines.shift().delete()
         alert(txt + "\n" + syminfo.ticker, alert.freq_once_per_bar_close)
 
-// Zufalls-Vergleich: ähnlich viele Einstiege, zufällige Richtung, gleiches Risiko und gleiche Ziele.
+// Zufalls-Vergleich: aehnlich viele Einstiege, zufaellige Richtung, gleiches Risiko und gleiche Ziele.
 if showRandom
     if not na(rnd) and not rnd.done
         if rnd.step(maxHold, costTicks)
@@ -484,10 +484,10 @@ if showRandom
 
 alertcondition(sigDir == 1, "LONG-Signal", "LONG-Signal an HVN bei {{ticker}} {{close}}")
 alertcondition(sigDir == -1, "SHORT-Signal", "SHORT-Signal an HVN bei {{ticker}} {{close}}")
-alertcondition(bullBase and barstate.isconfirmed, "Bullische Absorption", "Käufer absorbieren bei {{ticker}} {{close}}")
-alertcondition(bearBase and barstate.isconfirmed, "Bärische Absorption", "Verkäufer absorbieren bei {{ticker}} {{close}}")
+alertcondition(bullBase and barstate.isconfirmed, "Bullische Absorption", "Kaeufer absorbieren bei {{ticker}} {{close}}")
+alertcondition(bearBase and barstate.isconfirmed, "Baerische Absorption", "Verkaeufer absorbieren bei {{ticker}} {{close}}")
 
-// ───────────────────────── Tabelle ─────────────────────────
+// ------------------------- Tabelle -------------------------
 tblPos = switch tblPosStr
     "Unten rechts" => position.bottom_right
     "Oben links"   => position.top_left
@@ -502,15 +502,15 @@ cellTxt(table t, int c, int r, string s, color col) =>
 
 statCol(table t, int c, Stats s, bool on) =>
     color w = #D1D4DC
-    cellTxt(t, c, 1, on ? str.tostring(s.n) : "–", w)
-    cellTxt(t, c, 2, on ? pct(s.wins, s.n) : "–", w)
-    cellTxt(t, c, 3, on ? pct(s.t1, s.n) : "–", w)
-    cellTxt(t, c, 4, on ? pct(s.t2, s.n) : "–", w)
-    cellTxt(t, c, 5, on ? pct(s.stops, s.n) : "–", w)
+    cellTxt(t, c, 1, on ? str.tostring(s.n) : "-", w)
+    cellTxt(t, c, 2, on ? pct(s.wins, s.n) : "-", w)
+    cellTxt(t, c, 3, on ? pct(s.t1, s.n) : "-", w)
+    cellTxt(t, c, 4, on ? pct(s.t2, s.n) : "-", w)
+    cellTxt(t, c, 5, on ? pct(s.stops, s.n) : "-", w)
     float avgR = s.n > 0 ? s.sumR / s.n : na
-    cellTxt(t, c, 6, on and s.n > 0 ? (avgR > 0 ? "+" : "") + str.tostring(avgR, "#.00") + " R" : "–", na(avgR) or not on ? w : avgR > 0 ? bullCol : bearCol)
-    cellTxt(t, c, 7, on and s.n > 0 ? (s.sumR > 0 ? "+" : "") + str.tostring(s.sumR, "#.0") + " R" : "–", w)
-    cellTxt(t, c, 8, on and s.gLoss > 0 ? str.tostring(s.gWin / s.gLoss, "#.00") : "–", w)
+    cellTxt(t, c, 6, on and s.n > 0 ? (avgR > 0 ? "+" : "") + str.tostring(avgR, "#.00") + " R" : "-", na(avgR) or not on ? w : avgR > 0 ? bullCol : bearCol)
+    cellTxt(t, c, 7, on and s.n > 0 ? (s.sumR > 0 ? "+" : "") + str.tostring(s.sumR, "#.0") + " R" : "-", w)
+    cellTxt(t, c, 8, on and s.gLoss > 0 ? str.tostring(s.gWin / s.gLoss, "#.00") : "-", w)
     true
 
 if showStats and barstate.islast
@@ -523,10 +523,10 @@ if showStats and barstate.islast
     cellTxt(tb, 0, 3, "Ziel 1 erreicht", h)
     cellTxt(tb, 0, 4, "Ziel 2 erreicht", h)
     cellTxt(tb, 0, 5, "Stop", h)
-    cellTxt(tb, 0, 6, "Ø pro Trade", h)
+    cellTxt(tb, 0, 6, "Avg pro Trade", h)
     cellTxt(tb, 0, 7, "Summe", h)
     cellTxt(tb, 0, 8, "Profit-Faktor", h)
     statCol(tb, 1, stS, true)
     statCol(tb, 2, stR, showRandom)
-    table.cell(tb, 0, 9, "seit " + str.format_time(t0, "dd.MM.yyyy", syminfo.timezone) + " · Kosten " + str.tostring(costTicks) + " Ticks · nur Rückblick", text_color = #787B86, text_size = size.tiny)
+    table.cell(tb, 0, 9, "seit " + str.format_time(t0, "dd.MM.yyyy", syminfo.timezone) + " | Kosten " + str.tostring(costTicks) + " Ticks | nur Rueckblick", text_color = #787B86, text_size = size.tiny)
     table.merge_cells(tb, 0, 9, 2, 9)
