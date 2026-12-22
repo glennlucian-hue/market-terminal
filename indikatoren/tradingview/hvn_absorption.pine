@@ -243,9 +243,12 @@ pct(int a, int n) =>
     n > 0 ? str.tostring(100.0 * a / n, "#") + " %" : "–"
 
 // ───────────────────────── Volumenprofil, HVN & LVN ─────────────────────────
-string tfEff = profMode == "Vorherige Session" ? "D" : tfProfil
-if barstate.isfirst and timeframe.in_seconds(tfEff) <= timeframe.in_seconds()
-    runtime.error("Das Profil-Zeitfenster muss grösser sein als die Chart-Zeiteinheit (für «Vorherige Session» einen Intraday-Chart verwenden).")
+// Ist das gewählte Fenster nicht grösser als die Chart-Zeiteinheit, wird automatisch ein passendes gewählt.
+int    chartSec = timeframe.in_seconds()
+string tfAuto   = chartSec < 60 ? "5" : chartSec < 300 ? "30" : chartSec < 3600 ? "240" : chartSec < 86400 ? "D" :
+     chartSec < 604800 ? "W" : chartSec < 2592000 ? "M" : "12M"
+string tfWanted = profMode == "Vorherige Session" ? "D" : tfProfil
+string tfEff    = timeframe.in_seconds(tfWanted) > chartSec ? tfWanted : tfAuto
 
 var map<int, float> prof = map.new<int, float>()
 var array<Zone> zones = array.new<Zone>()
