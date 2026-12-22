@@ -1,0 +1,243 @@
+//@version=6
+// HVN-Zonen & Absorption — eigener Indikator für TradingView.
+// Idee: Pro Zeitfenster (z. B. 10 Min.) wird ein Volumenprofil gebaut. Preiszonen mit
+// sehr viel Volumen (HVN = High Volume Node) werden markiert und nach rechts verlängert,
+// bis der Kurs sie wieder berührt. Dazu Blasen, wo hohes Volumen auf wenig Kursbewegung
+// trifft (Absorption: aggressive Orders laufen in passive Limit-Orders).
+// Hinweis: TradingView liefert keine echten Bid/Ask-Ticks. Das Profil verteilt das Volumen
+// jeder Kerze gleichmässig über ihre Spanne, das Delta wird aus einer kleineren Zeiteinheit
+// oder aus der Kerze geschätzt. Je kleiner die Chart-Zeiteinheit, desto genauer.
+indicator("HVN-Zonen & Absorption", shorttitle = "HVN+ABS", overlay = true,
+     max_boxes_count = 500, max_lines_count = 500, max_labels_count = 500)
+
+// ───────────────────────── Einstellungen: Profil / HVN ─────────────────────────
+grpP = "Profil"
+tfProfil  = input.timeframe("10", "Profil-Zeitfenster", group = grpP,
+     tooltip = "Faustregel: 10-Sekunden-Chart → 5–10 Min., 30-Sekunden-Chart → 30 Min., 1-Min.-Chart → 30–60 Min.")
+rowTicks  = input.int(0, "Zeilenhöhe in Ticks (0 = automatisch)", minval = 0, group = grpP,
+     tooltip = "Automatisch: etwa ein Sechstel der durchschnittlichen Kerzenspanne. Für NQ auf 1 Min. z. B. 4 Ticks (1 Punkt).")
+
+grpH = "HVN-Erkennung"
+hvnPct     = input.float(80, "HVN min. % vom POC", minval = 1, maxval = 100, group = grpH,
+     tooltip = "Eine Zeile zählt als HVN, wenn sie mindestens so viel % des Volumens der stärksten Zeile (POC) hat. Tiefer = mehr Zonen.")
+edgePct    = input.float(60, "Cluster-Rand % vom Cluster-Max", minval = 1, maxval = 100, group = grpH,
+     tooltip = "Eine Zone wird nach oben/unten erweitert, solange die Nachbarzeile mindestens so viel % des Zonen-Maximums hat.")
+minRows    = input.int(2, "Min. Zonenbreite (Zeilen)", minval = 1, group = grpH)
+gapRows    = input.int(1, "Lücken-Toleranz (Zeilen)", minval = 0, group = grpH)
+graceBars  = input.int(5, "Karenz-Kerzen", minval = 0, group = grpH,
+     tooltip = "So viele Kerzen nach Entstehen zählt eine Berührung noch nicht.")
+extendZones = input.bool(true, "Zonen verlängern bis Berührung", group = grpH)
+showPoc    = input.bool(true, "POC-Linie zeigen", group = grpH)
+useMinVolH = input.bool(false, "Min.-Volumen-Filter", group = grpH, inline = "mvh")
+minVolH    = input.float(150, "", minval = 0, group = grpH, inline = "mvh")
+maxZones   = input.int(60, "Max. Zonen im Chart", minval = 1, maxval = 240, group = grpH)
+touchAlert = input.bool(false, "Alarm bei HVN-Berührung", group = grpH,
+     tooltip = "Alarm in TradingView erstellen mit Bedingung «Jeder alert()-Funktionsaufruf».")
+
+grpV = "Darstellung HVN"
+hvnFill    = input.color(color.new(#1E88E5, 80), "Zone offen", group = grpV)
+hvnBorder  = input.color(color.new(#1E88E5, 40), "Zonen-Rand", group = grpV)
+hvnDone    = input.color(color.new(#787B86, 90), "Zone berührt", group = grpV)
+pocCol     = input.color(#FFA726, "POC", group = grpV)
+showVolLbl = input.bool(true, "Volumen in Zone anzeigen", group = grpV)
+
+// ───────────────────────── Einstellungen: Absorption ─────────────────────────
+grpA = "Absorption"
+showAbs   = input.bool(true, "Absorption zeigen", group = grpA)
+absLb     = input.int(10, "Lookback", minval = 2, group = grpA)
+absSd     = input.float(1.0, "StdAbw-Faktor mit Trend", minval = 0, step = 0.1, group = grpA,
+     tooltip = "Volumen muss so viele Standardabweichungen über dem Schnitt der letzten Kerzen liegen.")
+absSdCt   = input.float(2.0, "StdAbw-Faktor gegen Trend", minval = 0, step = 0.1, group = grpA,
+     tooltip = "Gegen den Trend nur stärkere Absorption zeigen (Umkehrungen kommen meist aus hohem Volumen).")
+maxMove   = input.float(0.35, "Max. Kerzenkörper (× ATR)", minval = 0.01, step = 0.05, group = grpA,
+     tooltip = "Absorption = viel Volumen, aber kaum Kursbewegung.")
+deltaTf   = input.timeframe("1", "Delta aus Zeiteinheit", group = grpA,
+     tooltip = "Muss kleiner als die Chart-Zeiteinheit sein, sonst wird das Delta aus der Kerze geschätzt. Sekunden-Daten brauchen ein bezahltes TradingView-Abo.")
+trendLen  = input.int(50, "Trend-EMA", minval = 2, group = grpA)
+showEma   = input.bool(false, "Trend-EMA zeichnen", group = grpA)
+useMinVolA = input.bool(true, "Min.-Volumen-Filter", group = grpA, inline = "mva")
+minVolA   = input.float(150, "", minval = 0, group = grpA, inline = "mva")
+showAbsVol = input.bool(true, "Volumen in Blase", group = grpA)
+bullCol   = input.color(#26A69A, "Käufer absorbieren (bullisch)", group = grpA)
+bearCol   = input.color(#EF5350, "Verkäufer absorbieren (bärisch)", group = grpA)
+
+// ───────────────────────── Hilfsfunktionen ─────────────────────────
+type Zone
+    box  bx
+    line pl
+    int  created
+    bool armed = false
+    bool alive = true
+
+// Volumen einer Kerze gleichmässig auf die Preis-Zeilen ihrer Spanne verteilen.
+addVol(map<int, float> m, float lo, float hi, float v, float bs) =>
+    if not na(bs) and bs > 0 and not na(v) and v > 0
+        int a = int(math.floor(lo / bs))
+        int b = int(math.floor(hi / bs))
+        int cnt = b - a + 1
+        int step = math.max(1, int(math.ceil(cnt / 300.0)))
+        int pts = int(math.ceil(cnt / float(step)))
+        float per = v / pts
+        for k = a to b by step
+            m.put(k, (m.contains(k) ? m.get(k) : 0.0) + per)
+
+bubbleSize(float zz) =>
+    zz >= 3 ? size.large : zz >= 2 ? size.normal : size.small
+
+// ───────────────────────── HVN-Profil ─────────────────────────
+if barstate.isfirst and timeframe.in_seconds(tfProfil) <= timeframe.in_seconds()
+    runtime.error("Das Profil-Zeitfenster muss grösser sein als die Chart-Zeiteinheit.")
+
+var map<int, float> prof = map.new<int, float>()
+var array<Zone> zones = array.new<Zone>()
+var int   pStart = na
+var float pBs    = na
+
+float atr50  = ta.atr(50)
+float rawBs  = na(atr50) ? (high - low) / 6 : atr50 / 6
+float autoBs = math.max(syminfo.mintick, math.round(rawBs / syminfo.mintick) * syminfo.mintick)
+
+bool newP = timeframe.change(tfProfil)
+
+// Abgeschlossenes Zeitfenster auswerten (keine Neuberechnung im Nachhinein).
+if newP and not na(pStart) and prof.size() > 0
+    keys = prof.keys()
+    keys.sort()
+    int minK = keys.first()
+    int maxK = keys.last()
+    int n = maxK - minK + 1
+    vols = array.new_float(n, 0.0)
+    float pocV = 0.0
+    int pocI = 0
+    for k in keys
+        float v = prof.get(k)
+        vols.set(k - minK, v)
+        if v > pocV
+            pocV := v
+            pocI := k - minK
+    float thr = pocV * hvnPct / 100.0
+    int lastEnd = -1
+    int i = 0
+    while i < n
+        if vols.get(i) >= thr
+            int a = i
+            int b = i
+            int j = i + 1
+            int gap = 0
+            while j < n and gap <= gapRows
+                if vols.get(j) >= thr
+                    b := j
+                    gap := 0
+                else
+                    gap += 1
+                j += 1
+            float cMax = 0.0
+            for q = a to b
+                cMax := math.max(cMax, vols.get(q))
+            float edge = cMax * edgePct / 100.0
+            while a > lastEnd + 1 and vols.get(a - 1) >= edge
+                a -= 1
+            while b < n - 1 and vols.get(b + 1) >= edge
+                b += 1
+            float cVol = 0.0
+            for q = a to b
+                cVol += vols.get(q)
+            if b - a + 1 >= minRows and (not useMinVolH or cVol >= minVolH)
+                float bot = (minK + a) * pBs
+                float top = (minK + b + 1) * pBs
+                box bx = box.new(pStart, top, bar_index, bot, border_color = hvnBorder, bgcolor = hvnFill,
+                     text = showVolLbl ? str.tostring(cVol, format.volume) : "", text_size = size.tiny,
+                     text_color = hvnBorder, text_halign = text.align_right)
+                line pl = na
+                if showPoc and pocI >= a and pocI <= b
+                    float pp = (minK + pocI + 0.5) * pBs
+                    pl := line.new(pStart, pp, bar_index, pp, color = pocCol, width = 2)
+                zones.push(Zone.new(bx, pl, bar_index))
+                if zones.size() > maxZones
+                    Zone old = zones.shift()
+                    old.bx.delete()
+                    if not na(old.pl)
+                        old.pl.delete()
+            lastEnd := b
+            i := b + 1
+        else
+            i += 1
+
+// Neues Zeitfenster starten.
+if newP or na(pStart)
+    prof.clear()
+    pStart := bar_index
+    pBs := rowTicks > 0 ? rowTicks * syminfo.mintick : autoBs
+
+addVol(prof, low, high, volume, pBs)
+
+// Offene Zonen verlängern und Berührungen prüfen.
+if extendZones and zones.size() > 0
+    for zn in zones
+        if zn.alive
+            float t  = zn.bx.get_top()
+            float bt = zn.bx.get_bottom()
+            if not zn.armed and (low > t or high < bt)
+                zn.armed := true
+            zn.bx.set_right(bar_index)
+            if not na(zn.pl)
+                zn.pl.set_x2(bar_index)
+            if zn.armed and bar_index - zn.created >= graceBars and high >= bt and low <= t
+                zn.alive := false
+                zn.bx.set_bgcolor(hvnDone)
+                zn.bx.set_border_color(hvnDone)
+                if touchAlert
+                    alert("HVN berührt " + syminfo.ticker + ": " + str.tostring(bt, format.mintick) + " – " +
+                         str.tostring(t, format.mintick), alert.freq_once_per_bar)
+
+// ───────────────────────── Absorption ─────────────────────────
+string ltf    = timeframe.in_seconds(deltaTf) < timeframe.in_seconds() ? deltaTf : timeframe.period
+bool   useLtf = ltf != timeframe.period
+[lOpen, lClose, lVol] = request.security_lower_tf(syminfo.tickerid, ltf, [open, close, volume])
+
+float dLtf = 0.0
+if useLtf
+    for [k, v] in lVol
+        float oo = lOpen.get(k)
+        float cc = lClose.get(k)
+        dLtf += cc > oo ? nz(v) : cc < oo ? -nz(v) : 0.0
+float rng   = high - low
+float dEst  = rng > 0 ? nz(volume) * ((close - low) - (high - close)) / rng : 0.0
+float delta = useLtf ? dLtf : dEst
+
+float vMean = ta.sma(volume, absLb)[1]
+float vSd   = ta.stdev(volume, absLb)[1]
+float z     = vSd > 0 ? (volume - vMean) / vSd : 0.0
+float atr14 = ta.atr(14)
+float ema   = ta.ema(close, trendLen)
+bool  upTr  = close > ema and ema > ema[5]
+bool  dnTr  = close < ema and ema < ema[5]
+float neutral = (absSd + absSdCt) / 2
+
+bool  smallMove = math.abs(close - open) <= maxMove * atr14
+float pos   = rng > 0 ? (close - low) / rng : 0.5
+bool  volOk = not useMinVolA or volume >= minVolA
+
+// Bullisch: Verkäufer aggressiv (Delta negativ), Kurs fällt aber nicht → Käufer absorbieren.
+// Bärisch:  Käufer aggressiv (Delta positiv), Kurs steigt aber nicht → Verkäufer absorbieren.
+float needBull = upTr ? absSd : dnTr ? absSdCt : neutral
+float needBear = dnTr ? absSd : upTr ? absSdCt : neutral
+bool bullSig = showAbs and volOk and smallMove and delta < 0 and pos >= 0.5 and z >= needBull
+bool bearSig = showAbs and volOk and smallMove and delta > 0 and pos <= 0.5 and z >= needBear
+
+if barstate.isconfirmed
+    string tip = "Volumen " + str.tostring(volume, format.volume) + "\nDelta " + str.tostring(delta, format.volume) +
+         "\nz-Score " + str.tostring(z, "#.0")
+    if bullSig
+        label.new(bar_index, low - 0.3 * atr14, showAbsVol ? str.tostring(volume, format.volume) : "",
+             style = label.style_circle, color = color.new(bullCol, 35), textcolor = color.white,
+             size = bubbleSize(z), tooltip = "Käufer absorbieren\n" + tip)
+    if bearSig
+        label.new(bar_index, high + 0.3 * atr14, showAbsVol ? str.tostring(volume, format.volume) : "",
+             style = label.style_circle, color = color.new(bearCol, 35), textcolor = color.white,
+             size = bubbleSize(z), tooltip = "Verkäufer absorbieren\n" + tip)
+
+plot(showEma ? ema : na, "Trend-EMA", color = color.new(#B2B5BE, 30), linewidth = 1)
+
+alertcondition(bullSig and barstate.isconfirmed, "Bullische Absorption", "Käufer absorbieren bei {{ticker}} {{close}}")
+alertcondition(bearSig and barstate.isconfirmed, "Bärische Absorption", "Verkäufer absorbieren bei {{ticker}} {{close}}")
