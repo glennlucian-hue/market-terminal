@@ -1088,7 +1088,7 @@ if showAbs and barstate.isconfirmed
 
           color.new(bullCol, 35), textcolor =
 
-          color.white, size = bubbleSize(z) + tip)
+          color.white, size = bubbleSize(z), tooltip = tip)
 
     if bearBase
 
@@ -1102,7 +1102,7 @@ if showAbs and barstate.isconfirmed
 
           color.new(bearCol, 35), textcolor =
 
-          color.white, size = bubbleSize(z) + tip)
+          color.white, size = bubbleSize(z), tooltip = tip)
 
 
 
