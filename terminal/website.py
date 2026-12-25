@@ -17,7 +17,7 @@ import plotly.offline
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from markupsafe import Markup
 
-from . import analysen, anthropic_seite, cache, charts, kennzahlen, vergleich_seite
+from . import analysen, anthropic_seite, aussensicht, cache, charts, kennzahlen, vergleich_seite
 from .konfiguration import VORLAGEN_ORDNER, WEBSITE_ORDNER
 from .quellen import cftc, fred, news, portwatch, yahoo
 
@@ -619,6 +619,16 @@ def baue_website(watchlist: dict, themen: list[dict], melde=print):
     elif (WEBSITE_ORDNER / "vergleich.html").exists():
         (WEBSITE_ORDNER / "vergleich.html").unlink()  # abgelaufene Vergleichsseite entfernen
 
+    aussensicht_ctx = {}
+    if aussensicht.konfig():
+        melde("  Outside View (aussensicht.yaml) ...")
+        try:
+            aussensicht_ctx = aussensicht.baue(d)
+        except Exception as e:
+            d.fehler["aussensicht"] = f"{type(e).__name__}: {e}"
+        if aussensicht_ctx.get("firmen"):
+            seiten.insert([s_[0] for s_ in seiten].index("termine"), ("aussensicht", "Outside View"))
+
     gemeinsam = {
         "seiten": seiten, "datum_lang": datum_lang(jetzt), "erstellt": jetzt.strftime("%d.%m.%Y, %H:%M"),
         "band": [z for z in werte if z.get("band")],
@@ -639,6 +649,7 @@ def baue_website(watchlist: dict, themen: list[dict], melde=print):
         "themen": {"themen": themen_bloecke},
         "anthropic": anthropic_ctx,
         "vergleich": vergleich_ctx,
+        "aussensicht": aussensicht_ctx,
         "termine": {"termine": _termine(d, 21), "fred_key": bool(os.getenv("FRED_API_KEY"))},
         "news": {"news": alle_news, "themen_liste": [(t["id"], t["titel"]) for t in themen_bloecke]
                  + [("anthropic", "Anthropic"), ("fedreden", "Fed-Reden")]},

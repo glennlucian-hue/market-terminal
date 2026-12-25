@@ -1,0 +1,67 @@
+{% extends "basis.html" %}
+{% macro proz(x, stellen=0, vz=False) %}{% if x is none %}–{% else %}{{ (('%+.' if vz else '%.') ~ stellen ~ 'f') | format(x * 100) }} %{% endif %}{% endmacro %}
+{% macro mrdusd(x) %}{{ '%.0f' | format(x / 1e9) }} Mrd. USD{% endmacro %}
+{% block inhalt %}
+<h1 class="seitentitel">Outside View</h1>
+<p class="einleitung">Was muss passieren, damit der heutige Kurs aufgeht, und wie oft ist das vergleichbaren Firmen gelungen?
+Grundlage sind die Berichte von {{ anzahl }} US-Firmen an die Börsenaufsicht SEC, 2009 bis {{ bis }}. Einstellungen in <code>aussensicht.yaml</code>.</p>
+
+{% for f in firmen %}
+<h2 class="rubrik">{{ f.name }} <small>{{ f.ticker }}{% if f.ok %} · Kurs {{ f.preis | zahl(2) }} USD vom {{ f.kurs_stand | datum }} · Zahlen bis {{ f.stand | datum }}{% endif %}</small></h2>
+{% if not f.ok %}<div class="fehlt">Daten nicht verfügbar<span>{{ f.fehler }}</span></div>{% else %}
+{% set median = f.zeilen[2] %}
+
+<div class="kasten">
+  <p><b>Der Kurs unterstellt Gewinne von dauerhaft rund {{ mrdusd(f.dauergewinn) }} pro Jahr.</b>
+  In den letzten 12 Monaten waren es {{ mrdusd(f.gewinn) }}{% if f.kgv %} (KGV {{ '%.1f' | format(f.kgv) }}){% endif %}.
+  Gerechnet mit {{ cfg.diskontsatz }} % verlangter Rendite und {{ cfg.ewiges_wachstum }} % Wachstum danach.</p>
+  <p>Entscheidend ist die Marge: Fällt sie in 5 Jahren auf den eigenen 10-Jahres-Median von {{ proz(median.marge) }},
+  {% if median.g[1] is none %}lässt sich der Kurs mit keinem realistischen Umsatzwachstum rechtfertigen.{% else %}muss der Umsatz {{ proz(median.g[1], 1) }} pro Jahr {{ "wachsen" if median.g[1] >= 0 else "wachsen (negativ: er darf schrumpfen)" }}.
+  Das schafften {{ median.geschafft }} von {{ median.von }} Vergleichsfällen ({{ '%.0f' | format(median.geschafft / median.von * 100) }} %).{% endif %}</p>
+</div>
+
+<h3 class="unterrubrik">Nötiges Umsatzwachstum pro Jahr, 5 Jahre lang</h3>
+<div class="tabelle-rahmen"><table class="tabelle">
+  <thead><tr><th>Annahme für die Nettomarge (heute {{ proz(f.marge) }})</th><th>Zielmarge</th>
+    <th>{{ cfg.diskontsatz - 2 }} % Rendite</th><th>{{ cfg.diskontsatz }} % Rendite</th><th>{{ cfg.diskontsatz + 2 }} % Rendite</th>
+    <th>So oft geschafft (bei {{ cfg.diskontsatz }} %)</th></tr></thead>
+  <tbody>{% for z in f.zeilen %}
+    <tr><td>{{ z.name }}</td><td>{{ proz(z.marge) }}</td>
+      <td>{{ proz(z.g[0], 1, True) }}</td><td class="fett">{{ proz(z.g[1], 1, True) }}</td><td>{{ proz(z.g[2], 1, True) }}</td>
+      <td>{% if z.geschafft is none %}–{% else %}{{ z.geschafft }} von {{ z.von }} ({{ '%.0f' | format(z.geschafft / z.von * 100) }} %){% endif %}</td></tr>
+  {% endfor %}</tbody>
+</table></div>
+
+<div class="raster">{{ f.chart_umsatz }}{{ f.chart_marge }}</div>
+
+<h3 class="unterrubrik">Umsatzwachstum pro Jahr bei Vergleichsfirmen</h3>
+<div class="tabelle-rahmen"><table class="tabelle">
+  <thead><tr><th>Gruppe</th><th>Schwächste 10 %</th><th>Unteres Viertel</th><th>Median</th><th>Oberes Viertel</th><th>Beste 10 %</th><th>Fälle (Firmen)</th><th>Ohne spätere Zahl</th></tr></thead>
+  <tbody>
+  {% for name, b in [("Ähnlich gross (⅓ bis 3x Umsatz), 5 Jahre", f.basis), ("Nach Umsatzsprung ab 80 %, 3 Jahre", f.sprung3)] %}
+    <tr><td>{{ name }}</td>{% for q in (10, 25, 50, 75, 90) %}<td class="{{ 'fett' if q == 50 }}">{{ proz(b.q[q], 1, True) }}</td>{% endfor %}
+      <td>{{ b.faelle }} ({{ b.firmen }})</td><td>{{ b.verschwunden }}</td></tr>
+  {% endfor %}</tbody>
+</table></div>
+
+{% set m = f.margen %}
+<h3 class="unterrubrik">Wie lange halten sehr hohe Margen?</h3>
+<p>{{ m.faelle }} Firmen erreichten mit über 5 Mrd. USD Umsatz erstmals eine operative Marge von {{ proz(m.schwelle) }} oder mehr ({{ f.name }} heute: {{ proz(f.op_marge) }}).
+Drei Jahre später lagen noch {{ m.gehalten }} darüber, bei {{ m.halbiert }} hatte sie sich mehr als halbiert.
+Gehalten haben sie vor allem Firmen mit stabilen Preisen. Rohstofffirmen, deren Preise wie bei Speicherchips schwanken, stehen oft oben in der Liste.</p>
+<details><summary>Alle {{ m.faelle }} Firmen anzeigen, grösster Rückgang zuerst</summary>
+<div class="tabelle-rahmen"><table class="tabelle">
+  <thead><tr><th>Firma</th><th>Jahr</th><th>Marge</th><th>3 Jahre später</th></tr></thead>
+  <tbody>{% for h in m.liste %}<tr><td>{{ h.name }}</td><td>{{ h.jahr }}</td><td>{{ proz(h.start) }}</td><td>{{ proz(h.spaeter) }}</td></tr>{% endfor %}</tbody>
+</table></div></details>
+{% endif %}{% endfor %}
+
+<div class="kasten">
+  <p><b>Grenzen dieser Rechnung</b></p>
+  <p>Der Reingewinn steht hier für das Geld, das den Aktionären bleibt. Bei Firmen, die viel in Fabriken investieren, ist das zu optimistisch.
+  Barmittel und Schulden sind nicht separat berücksichtigt.</p>
+  <p>Dieselbe Firma zählt mit mehreren Startjahren, die Fälle sind also nicht unabhängig. Übernahmen zählen als Umsatzwachstum.
+  Die Vergleichsgruppen sind nicht nach Branche gefiltert. Das Panel beginnt 2009 und enthält viele gute Börsenjahre.</p>
+  <p>Die Seite zeigt Häufigkeiten aus der Vergangenheit, keine Prognose und keine Anlageempfehlung.</p>
+</div>
+{% endblock %}

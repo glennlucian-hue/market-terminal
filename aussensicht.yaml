@@ -1,0 +1,7 @@
+# Seite "Outside View": Welches Wachstum steckt im Kurs – und wie oft haben Firmen das geschafft?
+# Nur Firmen, die bei der SEC in USD berichten (us-gaap).
+firmen:
+  - {name: Micron, ticker: MU, cik: 723125}
+
+diskontsatz: 10          # verlangte Rendite pro Jahr in % (die Tabelle zeigt zusätzlich ±2 Punkte)
+ewiges_wachstum: 2.5     # Gewinnwachstum nach Jahr 5 in %
